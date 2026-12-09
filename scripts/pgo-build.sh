@@ -113,25 +113,32 @@ mkdir -p "$work/raw" "$work/train"
 echo "== instrumented build ($profile, $target)"
 cargo_build "-Cprofile-generate=$work/raw" --target-dir "$work/gen" --bin zword
 gen="$work/gen/$target/$outdir/zword$exe"
+# Train on a copy: Windows locks a running executable's file, so zword cannot import itself.
+self_input="$work/train/zword-self$exe"
+cp "$gen" "$self_input"
 
-inputs=("$gen")
+inputs=("$self_input")
 for f in tests/fixtures/relocatable/*.o tests/fixtures/relocatable/*.obj tests/fixtures/macho_fixups/*.dylib; do
   [ -f "$f" ] && inputs+=("$root/$f")
 done
 
 sweep() { # zword, input, store, extra prepare args...
   local z=$1 input=$2 store=$3; shift 3
-  local id sweep_id
-  id=$("$z" import "$input" --store "$store" | sed -n 's/.*"binary_id": *"\([0-9a-f]*\)".*/\1/p' | head -n1)
-  [ -n "$id" ] || { echo "import of $input printed no binary_id" >&2; return 1; }
-  sweep_id=$("$z" sweep-prepare "$id" --store "$store" "$@" |
-    sed -n 's/.*"sweep_id": *"\([^"]*\)".*/\1/p' | head -n1)
+  local id sweep_id out
+  # zword reports errors as JSON on stdout, so show it when a step fails.
+  out=$("$z" import "$input" --store "$store") || { echo "import of $input failed: $out" >&2; return 1; }
+  id=$(printf '%s\n' "$out" | sed -n 's/.*"binary_id": *"\([0-9a-f]*\)".*/\1/p' | head -n1)
+  [ -n "$id" ] || { echo "import of $input printed no binary_id: $out" >&2; return 1; }
+  out=$("$z" sweep-prepare "$id" --store "$store" "$@") ||
+    { echo "sweep-prepare of $input failed: $out" >&2; return 1; }
+  sweep_id=$(printf '%s\n' "$out" | sed -n 's/.*"sweep_id": *"\([^"]*\)".*/\1/p' | head -n1)
   if [ -z "$sweep_id" ]; then
     # Inputs without native code to sweep train import and discovery only.
     echo "  $(basename "$input"): no sweep"
     return 0
   fi
-  "$z" sweep-run "$id" "$sweep_id" --store "$store" --all --workers 1 > "$store.run.json" 2> /dev/null
+  "$z" sweep-run "$id" "$sweep_id" --store "$store" --all --workers 1 > "$store.run.json" 2> "$store.run.err" ||
+    { echo "sweep-run of $input failed:" >&2; cat "$store.run.json" "$store.run.err" >&2; return 1; }
   "$z" sweep-page "$id" "$sweep_id" --store "$store" --limit 128 > /dev/null
   echo "  $(basename "$input"): $(sed -n 's/.*"complete": *\([0-9]*\).*/complete \1/p' "$store.run.json" | head -n1)"
 }
@@ -142,7 +149,7 @@ n=0
 for input in "${inputs[@]}"; do
   n=$((n + 1))
   sum=$( (sha256sum "$input" 2>/dev/null || shasum -a 256 "$input") | cut -d' ' -f1)
-  if [ "$input" = "$gen" ]; then
+  if [ "$input" = "$self_input" ]; then
     echo "$sum zword$exe (the instrumented build itself, sweep-prepare --max-candidates $candidates)" >> "$work/training.txt"
     sweep "$gen" "$input" "$work/train/s$n" --max-candidates "$candidates"
   else
@@ -168,7 +175,7 @@ if [ "$check" = 1 ]; then
   mkdir -p "$work/check"
   status=0
   for input in "${inputs[@]}"; do
-    [ "$input" = "$gen" ] && continue
+    [ "$input" = "$self_input" ] && continue
     name=$(basename "$input")
     for build in plain pgo; do
       z=$plain; [ $build = pgo ] && z="$out/zword$exe"
