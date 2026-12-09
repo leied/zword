@@ -197,9 +197,13 @@ def guarded_result_store(lines, ssa, register="x21"):
             return False
         store_line = lines[guard_index + 1]
         start = 0
-    store = re.compile(rf"\s*(?P<deref>\*\(uint64_t\*\))x0\s*=\s*{binding}\s*;\s*")
+    # The output pointer prints as a cast (`*(uint64_t*)x0`) or, once the
+    # parameter is typed `uint64_t *x0`, as a plain dereference (`*x0`).
+    store = re.compile(
+        rf"\s*(?P<target>(?P<deref>\*(?:\(uint64_t\*\))?)x0)\s*=\s*{binding}\s*;\s*")
     write = store.fullmatch(store_line["text"], pos=start)
-    return write is not None and cites(store_line, ssa, STORE, *write.span("deref"))
+    return write is not None and any(
+        cites(store_line, ssa, STORE, *write.span(group)) for group in ("deref", "target"))
 
 
 def reports_call_effect(binary, caller, store):
