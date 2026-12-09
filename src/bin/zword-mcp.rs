@@ -14876,7 +14876,18 @@ fn xa_unsupported(error: &anyhow::Error) -> bool {
 /// commands are the operator's, on standard error.
 const STORE_TRUST_REFUSED: &str = "the server's store or output location failed the Windows access-control check, so nothing can be written there. Only the person who runs the server can fix this, and no tool call can: zword-mcp printed the folder, the principal that holds rights on it and the exact commands on its standard error at start-up, and `zword-mcp setup --print` shows them again. See \"Windows: when Zword refuses a folder\" in docs/install.md";
 
+/// What a client is told when the macOS path trust check refused a location
+/// the server reads or writes (its store, an output folder or a configured
+/// path). Fixed text, as on Windows: the path and the reason are the
+/// operator's, and the command line names them.
+#[cfg(target_os = "macos")]
+const MACOS_STORE_TRUST_REFUSED: &str = "a location the server reads or writes (its store, an output folder or a path in its configuration) failed the macOS path trust check, so nothing was read or written there. Zword accepts a location owned by the user who runs the server, on a local APFS volume, that no other user can change and that has no access-control entry for another user; a store must also be private (mode 0700). Only the person who runs the server can fix this, and no tool call can: for a store, `chmod 700` the folder or start zword-mcp with a new, empty --store folder. The same command run with the command line (`zword`) names the location and the reason";
+
 fn public_error_message(error: &anyhow::Error) -> String {
+    #[cfg(target_os = "macos")]
+    if format!("{error:#}").contains(zword::macos_path_trust::REFUSAL_MARKER) {
+        return MACOS_STORE_TRUST_REFUSED.to_owned();
+    }
     if format!("{error:#}").contains(zword::windows_path_trust::principal::REFUSAL_MARKER) {
         STORE_TRUST_REFUSED.to_owned()
     } else if error.chain().any(|cause| cause.is::<io::Error>()) {
@@ -21926,6 +21937,35 @@ mod tests {
         assert!(!text.contains("local data I/O failed"), "{text}");
         assert!(!text.contains("private-name"), "{text}");
         assert!(!text.contains("S-1-5-21-1000000001"), "{text}");
+        Ok(())
+    }
+
+    /// A store root the macOS path trust check refused (here one that is
+    /// not private) reaches the client as fixed text that says what failed
+    /// and who can fix it: not the generic I/O failure, and without the path.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_store_trust_refusal_tells_the_client_what_failed_without_the_path() -> Result<()> {
+        let cause = io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "store root is not private to this user",
+        );
+        let named = zword::macos_path_trust::named(
+            cause,
+            "store root",
+            Path::new("/Users/example/private-name"),
+        );
+        // As the store reports it: an I/O error below other context.
+        let error = anyhow::Error::new(named).context("opening the store");
+        let reply = failure(error)
+            .structured_content
+            .context("expected a structured failure")?;
+        assert_eq!(reply["status"], "failed");
+        assert_eq!(reply["message"], MACOS_STORE_TRUST_REFUSED);
+        let text = reply.to_string();
+        assert!(text.contains("macOS path trust check"), "{text}");
+        assert!(!text.contains("local data I/O failed"), "{text}");
+        assert!(!text.contains("private-name"), "{text}");
         Ok(())
     }
 

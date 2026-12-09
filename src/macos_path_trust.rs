@@ -291,11 +291,13 @@ fn check_acl(acl: &Acl, kind: ObjectKind) -> io::Result<()> {
 /// output directory") and the path that named it. The reasons this module
 /// returns say what was wrong, not where; a caller adds this so that the
 /// person reading the error can tell which path was refused.
+/// The words every macOS path trust refusal carries, so a caller can tell
+/// one from other I/O errors (as `windows_path_trust::principal::REFUSAL_MARKER`
+/// does for Windows).
+pub const REFUSAL_MARKER: &str = "failed the macOS path trust check";
+
 pub fn refusal(role: &str, path: &Path) -> String {
-    format!(
-        "{role} {} failed the macOS path trust check",
-        path.display()
-    )
+    format!("{role} {} {REFUSAL_MARKER}", path.display())
 }
 
 /// [`refusal`] for callers that return `io::Result`: the kind is kept.

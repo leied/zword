@@ -1253,9 +1253,13 @@ fn admitted_macos_store_root(root: &Path, check_ancestry: bool) -> io::Result<Fi
         .map_err(|error| macos_path_trust::named(error, "store root", root))?;
     let metadata = file.metadata()?;
     if !metadata.is_dir() || !owned_private(&metadata, true) {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "store root is not private to this user",
+        return Err(macos_path_trust::named(
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "store root is not private to this user",
+            ),
+            "store root",
+            root,
         ));
     }
     Ok(file)
