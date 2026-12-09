@@ -14,23 +14,10 @@ jobs:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build --release --locked --bin zword --bin zword-mcp
-      - run: python3 .github/diag/smoke.py
-  windows-store:
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo build --release --locked --bin zword
-      - name: Import with stores under the workspace and under the user temp folder
-        run: |
-          z=target/release/zword.exe
-          cp "$z" self.exe
-          echo "--- store on D: (expected to fail)"; "$z" import self.exe --store "$(cygpath -am "$PWD/target/s-d")" || true
-          stores=$(cygpath -am "$(mktemp -d)"); echo "--- store at $stores"
-          "$z" import self.exe --store "$stores/s"
-          "$z" import "$(cygpath -am "$PWD/tests/fixtures/relocatable/demo-x86_64.o")" --store "$stores/s2"
+          name: zword-macos-plain
+          path: |
+            target/release/zword
+            target/release/zword-mcp
+      - run: python3 .github/diag/smoke.py
