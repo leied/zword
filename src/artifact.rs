@@ -2193,7 +2193,8 @@ pub(crate) fn persist_generated<T>(
     let output_guard = crate::macos_path_trust::admit_open_path(
         &output_dir,
         crate::macos_path_trust::ObjectKind::ContainerForConfidentialFile,
-    )?;
+    )
+    .with_context(|| untrusted_generated_directory(&output_dir))?;
     #[cfg(windows)]
     let output_pin =
         crate::windows_path_trust::windows_profile::OutputDirectoryPin::new(&output_dir)
@@ -2205,7 +2206,8 @@ pub(crate) fn persist_generated<T>(
     let temporary_guard = crate::macos_path_trust::admit_open_path(
         &temporary_dir,
         crate::macos_path_trust::ObjectKind::ContainerForConfidentialFile,
-    )?;
+    )
+    .context("generated temporary directory is not trusted; choose an owner-only output directory")?;
     #[cfg(windows)]
     let temporary_pin =
         crate::windows_path_trust::windows_profile::OutputDirectoryPin::new(&temporary_dir)
@@ -2330,20 +2332,32 @@ pub(crate) fn persist_generated<T>(
     Ok((final_path, size, sha256, generated))
 }
 
+/// The context of a macOS refusal, worded like the Windows one so callers
+/// can tell an untrusted output directory from other I/O errors.
+#[cfg(target_os = "macos")]
+fn untrusted_generated_directory(path: &Path) -> String {
+    format!(
+        "generated output directory {} is not trusted; choose an owner-only directory",
+        path.display()
+    )
+}
+
 fn prepare_generated_directory(path: &Path) -> Result<PathBuf> {
     #[cfg(target_os = "macos")]
     crate::macos_path_trust::admit_original_path(
         path,
         crate::macos_path_trust::ObjectKind::ContainerForConfidentialFile,
         true,
-    )?;
+    )
+    .with_context(|| untrusted_generated_directory(path))?;
     crate::store::private_directory_builder(true).create(path)?;
     #[cfg(target_os = "macos")]
     crate::macos_path_trust::admit_original_path(
         path,
         crate::macos_path_trust::ObjectKind::ContainerForConfidentialFile,
         false,
-    )?;
+    )
+    .with_context(|| untrusted_generated_directory(path))?;
     let resolved = fs::canonicalize(path)?;
     #[cfg(unix)]
     validate_generated_directory(&resolved)?;
