@@ -137,6 +137,22 @@ fn atomic_collision_reply(binary_id: &str, out: &Path, error: &anyhow::Error) ->
     })
 }
 
+/// Refuse a pathname-mode output directory that another account can change.
+#[cfg(target_os = "macos")]
+fn admit_macos_patch_directory(parent: &Path) -> Result<()> {
+    crate::macos_path_trust::admit_original_path(
+        parent,
+        crate::macos_path_trust::ObjectKind::ContainerForConfidentialFile,
+        false,
+    )
+    .with_context(|| {
+        format!(
+            "patch output directory {} is not owner-controlled; choose an owner-only directory",
+            parent.display()
+        )
+    })
+}
+
 fn publish_pathname(staging: &Path, out: &Path, bytes: &[u8]) -> Result<Option<String>> {
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
@@ -1420,6 +1436,12 @@ fn write_inner(
             .canonicalize()
             .with_context(|| format!("the output directory {} does not exist", parent.display()))?,
     };
+    // As the Windows pin below: a directory another account may add to or
+    // delete from (mode bits or a named ACL) is not one to publish into.
+    #[cfg(target_os = "macos")]
+    if matches!(&mode, OutputMode::Pathname) {
+        admit_macos_patch_directory(&parent)?;
+    }
     #[cfg(windows)]
     let output_parent_pin = if matches!(&mode, OutputMode::Pathname) {
         Some(
@@ -1728,6 +1750,8 @@ fn write_inner(
                 .context("patch output directory is not pinned")?
                 .verify()?;
         }
+        #[cfg(target_os = "macos")]
+        admit_macos_patch_directory(&parent)?;
         let publication = publish_pathname(&staging, &out, &applied.bytes);
         #[cfg(windows)]
         if let Err(error) = &publication
