@@ -1233,7 +1233,7 @@ def boundary_http_concurrency(mcp, fixture, env, work):
     samples = work / "http-samples"
     store = work / "http-store"
     samples.mkdir()
-    store.mkdir()
+    store.mkdir(mode=0o700)  # zword requires a private store root on macOS
     sample = samples / "sample.dylib"
     shutil.copyfile(fixture, sample)
     token = "zword-release-boundary-token-2026"
@@ -1332,7 +1332,7 @@ def boundary_debugger_paths(mcp, fixture, env, work):
     samples = work / "debug-samples"
     store = work / "debug-store"
     samples.mkdir()
-    store.mkdir()
+    store.mkdir(mode=0o700)  # zword requires a private store root on macOS
     sample = samples / "sample.dylib"
     shutil.copyfile(fixture, sample)
     sentinel = work / "debug-profile-spawned"
@@ -1791,7 +1791,7 @@ def sweep_rows(client, binary_id, sweep_id):
 
 
 def interrupt_and_resume(mcp, samples, store, env, work, source, binary_id, sweep_id, control):
-    store.mkdir()
+    store.mkdir(mode=0o700)  # zword requires a private store root on macOS
     remaining = len(control) - 1
     with server(mcp, samples, store, env, work / "mcp-interrupt.stderr", force_stop=True) as client:
         require(client.call("import_artifact", path=source.name)["binary_id"] == binary_id,
@@ -1835,7 +1835,7 @@ def check_detached(cli, mcp, samples, store, env, stderr, binary_id, rows, first
 def smoke(cli, mcp, fixture, work, env):
     samples, store = work / "samples", work / "store"
     samples.mkdir()
-    store.mkdir()
+    store.mkdir(mode=0o700)  # zword requires a private store root on macOS
     source = samples / "sample.dylib"
     shutil.copyfile(fixture, source)
     inventory = checked_cli(cli, env, "inspect", source, "--limit", "4")
