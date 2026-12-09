@@ -113,11 +113,16 @@ mkdir -p "$work/raw" "$work/train"
 echo "== instrumented build ($profile, $target)"
 cargo_build "-Cprofile-generate=$work/raw" --target-dir "$work/gen" --bin zword
 gen="$work/gen/$target/$outdir/zword$exe"
-# Train on a copy: Windows locks a running executable's file, so zword cannot import itself.
-self_input="$work/train/zword-self$exe"
-cp "$gen" "$self_input"
+# zword writes a store only under directories owned by the user, SYSTEM or
+# Administrators. A CI workspace drive (GitHub's D:) may have another owner, so
+# on Windows the training and check stores go under the user's temporary folder.
+stores=$work
+if [ "$exe" = .exe ]; then
+  stores=$(cygpath -am "$(mktemp -d)")
+  trap 'rm -rf "$stores"' EXIT
+fi
 
-inputs=("$self_input")
+inputs=("$gen")
 for f in tests/fixtures/relocatable/*.o tests/fixtures/relocatable/*.obj tests/fixtures/macho_fixups/*.dylib; do
   [ -f "$f" ] && inputs+=("$root/$f")
 done
@@ -149,12 +154,12 @@ n=0
 for input in "${inputs[@]}"; do
   n=$((n + 1))
   sum=$( (sha256sum "$input" 2>/dev/null || shasum -a 256 "$input") | cut -d' ' -f1)
-  if [ "$input" = "$self_input" ]; then
+  if [ "$input" = "$gen" ]; then
     echo "$sum zword$exe (the instrumented build itself, sweep-prepare --max-candidates $candidates)" >> "$work/training.txt"
-    sweep "$gen" "$input" "$work/train/s$n" --max-candidates "$candidates"
+    sweep "$gen" "$input" "$stores/train/s$n" --max-candidates "$candidates"
   else
     echo "$sum ${input#"$root"/}" >> "$work/training.txt"
-    sweep "$gen" "$input" "$work/train/s$n"
+    sweep "$gen" "$input" "$stores/train/s$n"
   fi
 done
 
@@ -172,14 +177,14 @@ if [ "$check" = 1 ]; then
   echo "== plain build for the output check"
   cargo_build "" --target-dir "$work/plain" --bin zword
   plain="$work/plain/$target/$outdir/zword$exe"
-  mkdir -p "$work/check"
+  mkdir -p "$stores/check"
   status=0
   for input in "${inputs[@]}"; do
-    [ "$input" = "$self_input" ] && continue
+    [ "$input" = "$gen" ] && continue
     name=$(basename "$input")
     for build in plain pgo; do
       z=$plain; [ $build = pgo ] && z="$out/zword$exe"
-      store="$work/check/$build-$name"
+      store="$stores/check/$build-$name"
       id=$("$z" import "$input" --store "$store" | sed -n 's/.*"binary_id": *"\([0-9a-f]*\)".*/\1/p' | head -n1)
       sweep_id=$("$z" sweep-prepare "$id" --store "$store" | sed -n 's/.*"sweep_id": *"\([^"]*\)".*/\1/p' | head -n1)
       if [ -n "$sweep_id" ]; then
@@ -189,7 +194,7 @@ if [ "$check" = 1 ]; then
         : > "$store.rows.json"
       fi
     done
-    if cmp -s "$work/check/plain-$name.rows.json" "$work/check/pgo-$name.rows.json"; then
+    if cmp -s "$stores/check/plain-$name.rows.json" "$stores/check/pgo-$name.rows.json"; then
       echo "  $name: rows identical"
     else
       echo "  $name: ROWS DIFFER" >&2
